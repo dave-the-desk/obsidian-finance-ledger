@@ -1,0 +1,5 @@
+assets/
+main.js
+node_modules/
+package-lock.json
+SPEC.md

@@ -1,0 +1,9 @@
+{
+  "id": "finance-ledger",
+  "name": "Finance Ledger",
+  "version": "2.0.2",
+  "minAppVersion": "1.5.0",
+  "description": "A compact, private finance ledger with local receipt OCR and structured income tracking.",
+  "author": "David Riede",
+  "isDesktopOnly": false
+}
