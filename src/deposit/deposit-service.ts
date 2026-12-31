@@ -4,6 +4,7 @@ import { isValidIsoDate, isValidTime } from "../dates";
 import { requirePositiveCents } from "../money";
 import type { SourceService } from "../sources/source-service";
 import {
+  ClearingStatus,
   EntryStatus,
   EntryType,
   type DepositInput,
@@ -37,19 +38,22 @@ export class DepositService {
       database.run(
         `INSERT INTO ledger_entries (
            entry_uuid, entry_type, income_type, source_id,
+           account_id,
            transaction_date, transaction_time, amount_cents, currency,
-           status, note, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+           status, clearing_status, note, created_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
         [
           entryUuid,
           EntryType.Income,
           source.incomeType,
           source.id,
+          input.accountId ?? 1,
           input.transactionDate,
           input.transactionTime,
           input.amountCents,
           DEFAULT_CURRENCY,
           EntryStatus.Normal,
+          input.clearingStatus ?? ClearingStatus.Posted,
           input.note?.trim() || null,
           this.nowSeconds(),
         ],
@@ -70,6 +74,11 @@ export function validateDeposit(input: DepositInput): void {
     throw new Error("Deposit date is invalid.");
   if (!isValidTime(input.transactionTime))
     throw new Error("Deposit time is invalid.");
+  if (
+    input.accountId !== undefined &&
+    (!Number.isSafeInteger(input.accountId) || input.accountId < 1)
+  )
+    throw new Error("Choose a valid deposit account.");
   if (input.source.kind === "existing") {
     if (
       !Number.isSafeInteger(input.source.sourceId) ||

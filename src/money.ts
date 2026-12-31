@@ -51,3 +51,28 @@ export function requirePositiveCents(cents: number): void {
     throw new Error("Amount must be a positive integer number of cents.");
   }
 }
+
+export function roundMoneyRatio(
+  cents: number,
+  numerator: number,
+  denominator: number,
+): number {
+  if (!Number.isSafeInteger(cents))
+    throw new Error("Money must be an integer number of cents.");
+  if (!Number.isSafeInteger(numerator))
+    throw new Error("Money ratio numerator must be an integer.");
+  if (!Number.isSafeInteger(denominator) || denominator <= 0)
+    throw new Error("Money ratio denominator must be a positive integer.");
+  const product = cents * numerator;
+  if (!Number.isSafeInteger(product))
+    throw new Error("Calculated money ratio is too large.");
+  const negative = product < 0;
+  const absolute = negative ? -product : product;
+  let result = Math.floor(absolute / denominator);
+  const remainder = absolute % denominator;
+  if (remainder * 2 >= denominator) result += 1;
+  const signed = negative ? -result : result;
+  if (!Number.isSafeInteger(signed))
+    throw new Error("Calculated money is too large.");
+  return signed;
+}

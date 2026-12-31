@@ -9,9 +9,11 @@ import {
 } from "../expense/expense-service";
 import { formatCents, parseMoneyToCents } from "../money";
 import { PaymentMethod } from "../types";
+import type { ManualExpenseInput, SavedExpense } from "../types";
 import { SubmissionGate } from "../deposit/submission-gate";
 import { CategoryPicker } from "./category-picker";
 import { installMobileModalBehavior } from "./mobile-modal";
+import { PossibleDuplicateExpenseModal } from "./possible-duplicate-expense-modal";
 
 export class ManualTransactionModal extends Modal {
   private readonly gate = new SubmissionGate();
@@ -54,7 +56,7 @@ export class ManualTransactionModal extends Modal {
     const category = new CategoryPicker(
       form,
       this.categories,
-      await this.categories.list(),
+      await this.categories.listEconomic(),
       null,
     );
     const payment = selectField(form, "Paid with");
@@ -87,25 +89,33 @@ export class ManualTransactionModal extends Modal {
           const method = Number(payment.value);
           if (!isPaymentMethod(method))
             throw new Error("Choose Debit or Credit.");
-          const result = await this.expenses.saveManual({
+          const input: ManualExpenseInput = {
             amountCents: parseMoneyToCents(amount.value),
             categoryId,
             paymentMethod: method,
             transactionDate: date.value,
             transactionTime: time.value === "" ? null : time.value,
             note: note.value,
-          });
-          try {
-            await this.saved();
-          } catch (error) {
-            new Notice(
-              `Expense saved, but dashboard refresh failed: ${errorMessage(error)}`,
-            );
+          };
+          const duplicates =
+            await this.expenses.findPossibleManualDuplicates(input);
+          if (duplicates.length > 0) {
+            const existing = duplicates[0];
+            if (existing === undefined) return;
+            new PossibleDuplicateExpenseModal(
+              this.app,
+              () => this.persist(this.expenses.saveManual(input)),
+              () =>
+                this.persist(
+                  this.expenses.mergeManualDuplicate(existing.entryUuid, input),
+                ),
+              () => {
+                save.disabled = false;
+              },
+            ).open();
+            return;
           }
-          new Notice(
-            `✓ Expense saved — ${result.category.name} — ${formatCents(result.amountCents)}`,
-          );
-          this.close();
+          await this.persist(this.expenses.saveManual(input));
         })
         .catch((error: unknown) => {
           new Notice(errorMessage(error));
@@ -113,6 +123,21 @@ export class ManualTransactionModal extends Modal {
         });
     });
     amount.focus();
+  }
+
+  private async persist(save: Promise<SavedExpense>): Promise<void> {
+    const result = await save;
+    try {
+      await this.saved();
+    } catch (error) {
+      new Notice(
+        `Expense saved, but dashboard refresh failed: ${errorMessage(error)}`,
+      );
+    }
+    new Notice(
+      `✓ Expense saved — ${result.category.name} — ${formatCents(result.amountCents)}`,
+    );
+    this.close();
   }
 }
 

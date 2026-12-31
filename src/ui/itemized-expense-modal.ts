@@ -8,6 +8,7 @@ import {
   type ExpenseService,
 } from "../expense/expense-service";
 import { receiptExpenseDraft } from "../expense/receipt-draft";
+import { receiptItemTotalCents } from "../expense/receipt-item-pricing";
 import { formatCents, parseMoneyToCents } from "../money";
 import type { ProcessedReceipt } from "../ocr/receipt-processor";
 import { PaymentMethod } from "../types";
@@ -19,7 +20,9 @@ import { MerchantPicker } from "./merchant-picker";
 interface ItemRow {
   readonly row: HTMLDivElement;
   readonly name: HTMLInputElement;
-  readonly price: HTMLInputElement;
+  readonly quantity: HTMLInputElement;
+  readonly unitPrice: HTMLInputElement;
+  readonly total: HTMLOutputElement;
 }
 
 export class ItemizedExpenseModal extends Modal {
@@ -87,23 +90,43 @@ export class ItemizedExpenseModal extends Modal {
     const tax = inputField(form, "Tax", "text", true);
     tax.inputMode = "decimal";
     tax.value = centsInput(draft.taxCents);
+    const purchaseTip = inputField(
+      form,
+      "Purchase tip (optional)",
+      "text",
+      false,
+    );
+    purchaseTip.inputMode = "decimal";
+    purchaseTip.value = optionalCentsInput(draft.purchaseTipCents);
+    const discount = inputField(form, "Discount (optional)", "text", false);
+    discount.inputMode = "decimal";
+    discount.value = optionalCentsInput(draft.discountCents);
     const total = form.createEl("output", { cls: "finance-ledger-total" });
 
     const updateTotals = (): void => {
       try {
         const subtotalCents = rows.reduce(
-          (sum, item) => sum + parseMoneyToCents(item.price.value),
+          (sum, item) => sum + calculatedRowTotal(item),
           0,
         );
         const taxCents = parseMoneyToCents(tax.value);
+        const purchaseTipCents = optionalCents(purchaseTip.value) ?? 0;
+        const discountCents = optionalCents(discount.value) ?? 0;
         subtotal.setText(`Subtotal: ${formatCents(subtotalCents)}`);
-        total.setText(`Total: ${formatCents(subtotalCents + taxCents)}`);
+        total.setText(
+          `Total: ${formatCents(subtotalCents + taxCents + purchaseTipCents - discountCents)}`,
+        );
       } catch {
         subtotal.setText("Subtotal: —");
         total.setText("Total: —");
       }
     };
-    const addRow = (nameValue = "", priceCents: number | null = null): void => {
+    const addRow = (
+      nameValue = "",
+      quantityValue = 1,
+      unitPriceCents: number | null = null,
+      totalCents: number | null = null,
+    ): void => {
       const row = rowsEl.createDiv({ cls: "finance-ledger-item-row" });
       const name = row.createEl("input", {
         value: nameValue,
@@ -113,25 +136,60 @@ export class ItemizedExpenseModal extends Modal {
           maxlength: "160",
           placeholder: "Item name",
           "aria-label": "Item name",
+          class: "finance-ledger-item-name",
         },
       });
-      const price = row.createEl("input", {
-        value: priceCents === null ? "" : centsInput(priceCents),
+      const quantity = row.createEl("input", {
+        value: quantityValue.toString(),
+        attr: {
+          type: "number",
+          required: true,
+          min: "0.001",
+          step: "any",
+          inputmode: "decimal",
+          placeholder: "Qty",
+          "aria-label": "Item quantity",
+        },
+      });
+      const unitPrice = row.createEl("input", {
+        value:
+          unitPriceCents === null && totalCents !== null
+            ? centsInput(Math.round(totalCents / quantityValue))
+            : unitPriceCents === null
+              ? ""
+              : centsInput(unitPriceCents),
         attr: {
           type: "text",
           required: true,
           inputmode: "decimal",
-          placeholder: "$0.00",
-          "aria-label": "Item price",
+          placeholder: "Unit price",
+          "aria-label": "Item unit price",
+        },
+      });
+      const total = row.createEl("output", {
+        text: "—",
+        attr: {
+          "aria-label": "Item line total",
+          title: "Calculated line total",
         },
       });
       const remove = row.createEl("button", {
         text: "×",
         attr: { type: "button", "aria-label": "Delete item" },
       });
-      const item = { row, name, price };
+      const item = { row, name, quantity, unitPrice, total };
       rows.push(item);
-      price.addEventListener("input", updateTotals);
+      const updateRow = (): void => {
+        try {
+          total.value = formatCents(calculatedRowTotal(item));
+        } catch {
+          total.value = "—";
+        }
+        updateTotals();
+      };
+      quantity.addEventListener("input", updateRow);
+      unitPrice.addEventListener("input", updateRow);
+      updateRow();
       remove.addEventListener("click", () => {
         const index = rows.indexOf(item);
         if (index >= 0) rows.splice(index, 1);
@@ -139,7 +197,14 @@ export class ItemizedExpenseModal extends Modal {
         updateTotals();
       });
     };
-    for (const item of draft.items) addRow(item.name, item.priceCents);
+    for (const item of draft.items) {
+      addRow(
+        item.name,
+        item.quantity ?? 1,
+        item.unitPriceCents ?? null,
+        item.priceCents,
+      );
+    }
     if (rows.length === 0) addRow();
     const add = itemSection.createEl("button", {
       text: "+ Add item",
@@ -151,12 +216,14 @@ export class ItemizedExpenseModal extends Modal {
       updateTotals();
     });
     tax.addEventListener("input", updateTotals);
+    purchaseTip.addEventListener("input", updateTotals);
+    discount.addEventListener("input", updateTotals);
     updateTotals();
 
     const category = new CategoryPicker(
       form,
       this.categories,
-      await this.categories.list(),
+      await this.categories.listEconomic(),
       draft.suggestedCategoryName,
     );
     const payment = selectField(form, "Paid with");
@@ -185,7 +252,9 @@ export class ItemizedExpenseModal extends Modal {
           category.validateSelection();
           const parsedRows = rows.map((item) => ({
             name: item.name.value,
-            priceCents: parseMoneyToCents(item.price.value),
+            quantity: Number(item.quantity.value),
+            unitPriceCents: parseMoneyToCents(item.unitPrice.value),
+            priceCents: calculatedRowTotal(item),
           }));
           const method = requirePaymentMethod(Number(payment.value));
           const categoryId = await category.resolveCategoryId();
@@ -195,6 +264,8 @@ export class ItemizedExpenseModal extends Modal {
             merchantName: merchant.resolveMerchantName(),
             items: parsedRows,
             taxCents: parseMoneyToCents(tax.value),
+            purchaseTipCents: optionalCents(purchaseTip.value),
+            discountCents: optionalCents(discount.value),
             categoryId,
             paymentMethod: method,
             note: note.value,
@@ -218,6 +289,13 @@ export class ItemizedExpenseModal extends Modal {
         });
     });
   }
+}
+
+function calculatedRowTotal(item: ItemRow): number {
+  return receiptItemTotalCents(
+    Number(item.quantity.value),
+    parseMoneyToCents(item.unitPrice.value),
+  );
 }
 
 function inputField(
@@ -248,6 +326,14 @@ function centsInput(cents: number): string {
   const sign = cents < 0 ? "-" : "";
   const absolute = Math.abs(cents);
   return `${sign}${Math.floor(absolute / 100).toString()}.${(absolute % 100).toString().padStart(2, "0")}`;
+}
+
+function optionalCentsInput(cents: number | null): string {
+  return cents === null ? "" : centsInput(cents);
+}
+
+function optionalCents(value: string): number | null {
+  return value.trim() === "" ? null : parseMoneyToCents(value);
 }
 
 async function refreshAfterSave(refresh: () => Promise<void>): Promise<void> {

@@ -1,3 +1,5 @@
+> **Historical artifact:** Preserved from `PROJECTS/zMISC/obsidian-finance-ledger/` when published as `obsidian-finance-ledger`. Original requirements, dates, defaults and verification claims describe that development snapshot; they are not new publication-time or device-test results. See [project origin](docs/project-origin.md).
+
 ## Receipts, Purchases, Work Income, Tip Income, and Deposits
 
 The purpose of this system is to create a compact, private financial ledger inside an iCloud-synchronized Obsidian vault.

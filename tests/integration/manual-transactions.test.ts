@@ -8,7 +8,12 @@ import {
   validateManualExpense,
 } from "../../src/expense/expense-service";
 import { MerchantService } from "../../src/expense/merchant-service";
-import { EntryStatus, EntryType, PaymentMethod } from "../../src/types";
+import {
+  ClearingStatus,
+  EntryStatus,
+  EntryType,
+  PaymentMethod,
+} from "../../src/types";
 import { createTestDatabase, uuidSequence } from "../helpers/database";
 
 describe("manual and itemized expenses", () => {
@@ -78,29 +83,64 @@ describe("manual and itemized expenses", () => {
     });
   });
 
-  it("records a credit-card payment as a Debit expense in its category", async () => {
+  it("rejects future credit-card payments as expenses", async () => {
     const category = (await categories.list()).find(
       ({ name }) => name === "Credit Card Payment",
     );
     expect(category).toBeDefined();
     if (category === undefined) return;
-    await expenses.saveManual({
-      amountCents: 75_000,
-      categoryId: category.id,
+    await expect(
+      expenses.saveManual({
+        amountCents: 75_000,
+        categoryId: category.id,
+        paymentMethod: PaymentMethod.Debit,
+        transactionDate: "2026-08-08",
+        transactionTime: "12:00",
+      }),
+    ).rejects.toThrow("payments are transfers");
+    expect(await categories.listEconomic()).not.toContainEqual(category);
+  });
+
+  it("offers lookalikes for review and merges into the existing audited row without adding another expense", async () => {
+    const groceries = (await categories.list()).find(
+      ({ name }) => name === "Groceries",
+    );
+    expect(groceries).toBeDefined();
+    if (groceries === undefined) return;
+    const original = await expenses.saveManual({
+      amountCents: 4_219,
+      categoryId: groceries.id,
       paymentMethod: PaymentMethod.Debit,
-      transactionDate: "2026-08-08",
-      transactionTime: "12:00",
+      transactionDate: "2026-08-09",
+      transactionTime: "10:00",
+      clearingStatus: ClearingStatus.Pending,
     });
+    const posted = {
+      amountCents: 4_219,
+      categoryId: groceries.id,
+      paymentMethod: PaymentMethod.Debit,
+      transactionDate: "2026-08-09",
+      transactionTime: "10:08",
+      clearingStatus: ClearingStatus.Posted,
+    } as const;
+    await expect(
+      expenses.findPossibleManualDuplicates(posted),
+    ).resolves.toEqual([{ entryUuid: original.entryUuid }]);
+    await expenses.mergeManualDuplicate(original.entryUuid, posted);
     await database.read((sqlite) => {
+      expect(
+        queryRows(sqlite, "SELECT * FROM economic_expenses;"),
+      ).toHaveLength(1);
       expect(
         queryRows(
           sqlite,
-          "SELECT payment_method, expense_category_name FROM expenses;",
-        )[0],
-      ).toEqual({
-        payment_method: PaymentMethod.Debit,
-        expense_category_name: "Credit Card Payment",
-      });
+          "SELECT clearing_status, transaction_time FROM ledger_entries;",
+        ),
+      ).toEqual([{ clearing_status: 2, transaction_time: "10:08" }]);
+      expect(
+        queryRows(sqlite, "SELECT reason FROM ledger_entry_revisions;")[0]
+          ?.reason,
+      ).toBe("Merged possible duplicate after explicit user review");
     });
   });
 
@@ -176,16 +216,21 @@ describe("manual and itemized expenses", () => {
       transactionTime: null,
       merchantName: "Corner Market",
       items: [
-        { name: "Milk", priceCents: 429 },
-        { name: "Coupon", priceCents: -100 },
-        { name: "Bread", priceCents: 300 },
+        {
+          name: "Milk",
+          quantity: 2,
+          unitPriceCents: 215,
+          priceCents: 999,
+        },
+        { name: "Coupon", unitPriceCents: -100, priceCents: -100 },
+        { name: "Bread", unitPriceCents: 300, priceCents: 300 },
       ],
       taxCents: 50,
       categoryId: groceries.id,
       paymentMethod: PaymentMethod.Credit,
       note: "",
     });
-    expect(saved.amountCents).toBe(679);
+    expect(saved.amountCents).toBe(680);
     await database.read((sqlite) => {
       const row = queryRows(
         sqlite,
@@ -194,14 +239,14 @@ describe("manual and itemized expenses", () => {
          FROM expenses;`,
       )[0];
       expect(row).toMatchObject({
-        amount_cents: 679,
-        subtotal_cents: 629,
+        amount_cents: 680,
+        subtotal_cents: 630,
         purchase_tax_cents: 50,
         payment_method: PaymentMethod.Credit,
         note: null,
       });
       expect(JSON.parse(String(row?.items_json))).toEqual([
-        ["Milk", 1, 429, 429],
+        ["Milk", 2, 215, 430],
         ["Coupon", 1, -100, -100],
         ["Bread", 1, 300, 300],
       ]);

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { DashboardService } from "../../src/dashboard/dashboard-service";
+import { AccountService } from "../../src/accounts/account-service";
+import { TransferService } from "../../src/accounts/transfer-service";
 import { FinancePlanService } from "../../src/dashboard/finance-plan-service";
 import type { FinanceDatabase } from "../../src/database/database";
 import { DepositService } from "../../src/deposit/deposit-service";
@@ -17,6 +19,7 @@ describe("expected profits and monthly credit-card payoff", () => {
   let deposits: DepositService;
   let expenses: ExpenseService;
   let categories: ExpenseCategoryService;
+  let transfers: TransferService;
 
   beforeEach(async () => {
     ({ database } = await createTestDatabase());
@@ -24,6 +27,8 @@ describe("expected profits and monthly credit-card payoff", () => {
     const uuids = uuidSequence();
     const sources = new SourceService(database, () => now++);
     categories = new ExpenseCategoryService(database, () => now++);
+    const accounts = new AccountService(database, () => now++);
+    transfers = new TransferService(database, accounts, uuids, () => now++);
     deposits = new DepositService(database, sources, uuids, () => now++);
     expenses = new ExpenseService(
       database,
@@ -39,20 +44,10 @@ describe("expected profits and monthly credit-card payoff", () => {
   it("tracks debt, payoff progress, and cumulative available deposits by month", async () => {
     await deposit(200_000, "2026-07-10");
     await expense(95_000, "Rent", PaymentMethod.Debit, "2026-07-15");
-    await expense(
-      20_000,
-      "Credit Card Payment",
-      PaymentMethod.Debit,
-      "2026-07-20",
-    );
+    await payment(20_000, "2026-07-20");
     await deposit(100_000, "2026-08-08");
     await expense(30_000, "Groceries", PaymentMethod.Credit, "2026-08-08");
-    await expense(
-      20_000,
-      "Credit Card Payment",
-      PaymentMethod.Debit,
-      "2026-08-09",
-    );
+    await payment(20_000, "2026-08-09");
     await deposit(10_000, "2026-09-01");
     await plans.save({
       month: "2026-08",
@@ -64,9 +59,9 @@ describe("expected profits and monthly credit-card payoff", () => {
     const summary = await dashboard.summary("2026-08", new Date(2026, 7, 15));
     expect(summary.expectedProfit).toEqual({
       month: "2026-08",
-      netBeforeExpectedRentCents: 50_000,
+      netBeforeExpectedRentCents: 70_000,
       expectedRentCents: 100_000,
-      expectedProfitCents: -50_000,
+      expectedProfitCents: -30_000,
     });
     expect(summary.creditPayoff).toEqual([
       {
@@ -78,7 +73,7 @@ describe("expected profits and monthly credit-card payoff", () => {
         payoffGoalCents: 0,
         paidCents: 20_000,
         progressPercent: null,
-        availableToPayCents: 85_000,
+        availableToPayCents: 10_000,
       },
       {
         month: "2026-08",
@@ -89,7 +84,7 @@ describe("expected profits and monthly credit-card payoff", () => {
         payoffGoalCents: 50_000,
         paidCents: 20_000,
         progressPercent: 40,
-        availableToPayCents: 165_000,
+        availableToPayCents: -30_000,
       },
       {
         month: "2026-09",
@@ -100,19 +95,14 @@ describe("expected profits and monthly credit-card payoff", () => {
         payoffGoalCents: 0,
         paidCents: 0,
         progressPercent: null,
-        availableToPayCents: 175_000,
+        availableToPayCents: -85_000,
       },
     ]);
   });
 
   it("supports debt correction without carrying debt into the next month", async () => {
     await expense(30_000, "Groceries", PaymentMethod.Credit, "2026-08-08");
-    await expense(
-      20_000,
-      "Credit Card Payment",
-      PaymentMethod.Debit,
-      "2026-08-09",
-    );
+    await payment(20_000, "2026-08-09");
     const plan = await plans.save({
       month: "2026-08",
       expectedRentCents: 95_000,
@@ -202,6 +192,14 @@ describe("expected profits and monthly credit-card payoff", () => {
       amountCents,
       categoryId: category.id,
       paymentMethod,
+      transactionDate,
+      transactionTime: null,
+    });
+  }
+
+  async function payment(amountCents: number, transactionDate: string) {
+    return transfers.payCreditCard({
+      amountCents,
       transactionDate,
       transactionTime: null,
     });

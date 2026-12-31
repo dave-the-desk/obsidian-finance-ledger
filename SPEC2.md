@@ -1,3 +1,5 @@
+> **Historical artifact:** Preserved from `PROJECTS/zMISC/obsidian-finance-ledger/` when published as `obsidian-finance-ledger`. Original requirements, dates, defaults and verification claims describe that development snapshot; they are not new publication-time or device-test results. See [project origin](docs/project-origin.md).
+
 ## Proposed Changes for:
 ## v 2.1.0
 **Finance Ledger — Debt Payoff, Adaptive Budgeting, Reconciliation, and Financial Analytics Implementation Plan**

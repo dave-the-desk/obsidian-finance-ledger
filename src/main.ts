@@ -1,4 +1,10 @@
 import { Notice, Platform, Plugin } from "obsidian";
+import { AccountService } from "./accounts/account-service";
+import { RecentTransactionService } from "./analytics/recent-transaction-service";
+import { AccountReconciliationService } from "./accounts/account-reconciliation-service";
+import { TransferService } from "./accounts/transfer-service";
+import { BudgetMappingService } from "./budget/budget-mapping-service";
+import { BudgetService } from "./budget/budget-service";
 import { captureReceiptFile } from "./camera/camera";
 import { COMMANDS } from "./commands";
 import { DashboardFile } from "./dashboard/dashboard-file";
@@ -8,6 +14,7 @@ import {
   renderDashboard,
 } from "./dashboard/dashboard-service";
 import { FinanceDatabase } from "./database/database";
+import { LedgerEntryService } from "./database/ledger-entry-service";
 import { createSqlJsFactory } from "./database/sql-loader";
 import { ObsidianBinaryStore } from "./database/store";
 import { localDateTime } from "./dates";
@@ -22,16 +29,43 @@ import {
   type TesseractCoreVariant,
 } from "./ocr/tesseract-ocr";
 import { canWriteFinancialDatabase } from "./platform";
+import { PayoffPlanService } from "./payoff/payoff-plan-service";
 import { FinanceLedgerSettingsTab } from "./settings";
 import { SourceService } from "./sources/source-service";
+import { IncomeExpectationService } from "./work/income-expectation-service";
+import { WorkSessionService } from "./work/work-session-service";
+import { WorkScheduleService } from "./work/work-schedule-service";
+import { PlanVarianceService } from "./variance/plan-variance-service";
+import { ExpectedEventService } from "./obligations/expected-event-service";
 import { IncomeType } from "./types";
+import { AccountOpeningModal } from "./ui/account-opening-modal";
+import { AccountReconciliationModal } from "./ui/account-reconciliation-modal";
+import { BudgetMappingModal } from "./ui/budget-mapping-modal";
 import { DashboardModal } from "./ui/dashboard-modal";
+import { DebtReconciliationModal } from "./ui/debt-reconciliation-modal";
 import { DepositModal } from "./ui/deposit-modal";
 import { ExpenseEntryChoiceModal } from "./ui/expense-entry-choice-modal";
+import { ExpectedEventsModal } from "./ui/expected-events-modal";
 import { ItemizedExpenseModal } from "./ui/itemized-expense-modal";
+import { IncomeExpectationModal } from "./ui/income-expectation-modal";
 import { ManualTransactionModal } from "./ui/manual-transaction-modal";
 import { MonthlyPlanModal } from "./ui/monthly-plan-modal";
+import { PayoffPlanModal } from "./ui/payoff-plan-modal";
+import { RecentTransactionsModal } from "./ui/recent-transactions-modal";
 import { SourceManagerModal } from "./ui/source-manager-modal";
+import { TransferModal, type TransferMode } from "./ui/transfer-modal";
+import { TipEntryModal } from "./ui/tip-entry-modal";
+import { TransactionEditorModal } from "./ui/transaction-editor-modal";
+import { WeeklyBudgetModal } from "./ui/weekly-budget-modal";
+import {
+  WeekVarianceModal,
+  type WeekVarianceMode,
+} from "./ui/week-variance-modal";
+import {
+  WorkSessionModal,
+  type WorkSessionMode,
+} from "./ui/work-session-modal";
+import { WorkScheduleModal } from "./ui/work-schedule-modal";
 
 export default class FinanceLedgerPlugin extends Plugin {
   private database: FinanceDatabase | null = null;
@@ -45,6 +79,19 @@ export default class FinanceLedgerPlugin extends Plugin {
   private dashboard: DashboardService | null = null;
   private dashboardFile: DashboardFile | null = null;
   private plans: FinancePlanService | null = null;
+  private accounts: AccountService | null = null;
+  private transfers: TransferService | null = null;
+  private budgets: BudgetService | null = null;
+  private budgetMappings: BudgetMappingService | null = null;
+  private expectations: IncomeExpectationService | null = null;
+  private workSessions: WorkSessionService | null = null;
+  private payoff: PayoffPlanService | null = null;
+  private variance: PlanVarianceService | null = null;
+  private reconciliation: AccountReconciliationService | null = null;
+  private expectedEvents: ExpectedEventService | null = null;
+  private workSchedules: WorkScheduleService | null = null;
+  private recentTransactions: RecentTransactionService | null = null;
+  private ledgerEntries: LedgerEntryService | null = null;
   private initialization: Promise<void> | null = null;
 
   get isWriter(): boolean {
@@ -108,6 +155,33 @@ export default class FinanceLedgerPlugin extends Plugin {
     this.database = new FinanceDatabase(sqlFactory, store, this.isWriter);
     await this.database.initialize();
     this.sources = new SourceService(this.database);
+    this.accounts = new AccountService(this.database);
+    this.transfers = new TransferService(this.database, this.accounts);
+    this.budgets = new BudgetService(this.database);
+    this.budgetMappings = new BudgetMappingService(this.database);
+    this.expectations = new IncomeExpectationService(
+      this.database,
+      this.sources,
+    );
+    this.workSessions = new WorkSessionService(
+      this.database,
+      this.sources,
+      this.expectations,
+    );
+    this.payoff = new PayoffPlanService(this.database);
+    this.variance = new PlanVarianceService(this.database, {
+      budgets: this.budgets,
+      work: this.workSessions,
+    });
+    this.reconciliation = new AccountReconciliationService(
+      this.database,
+      this.budgets,
+    );
+    this.expectedEvents = new ExpectedEventService(this.database);
+    this.workSchedules = new WorkScheduleService(this.database, this.sources);
+    this.recentTransactions = new RecentTransactionService(this.database);
+    this.ledgerEntries = new LedgerEntryService(this.database);
+    if (this.isWriter) await this.expectations.ensureBaselineExpectations();
     this.deposits = new DepositService(this.database, this.sources);
     this.categories = new ExpenseCategoryService(this.database);
     this.merchants = new MerchantService(this.database);
@@ -182,6 +256,48 @@ export default class FinanceLedgerPlugin extends Plugin {
       },
     });
     this.addCommand({
+      ...COMMANDS.transferMoney,
+      callback: () => {
+        void this.openTransfer("transfer");
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.payCreditCard,
+      callback: () => {
+        void this.openTransfer("credit-card-payment");
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.reconcileCreditCard,
+      callback: () => {
+        void this.openDebtReconciliation();
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.reconcileWeek,
+      callback: () => {
+        void this.openWeekVariance("reconcile");
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.reviewCurrentWeek,
+      callback: () => {
+        void this.openWeekVariance("review");
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.reviewRecentTransactions,
+      callback: () => {
+        void this.openRecentTransactions();
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.editTransactions,
+      callback: () => {
+        void this.openTransactionEditor();
+      },
+    });
+    this.addCommand({
       ...COMMANDS.openDashboard,
       callback: () => {
         void this.openDashboard();
@@ -194,9 +310,81 @@ export default class FinanceLedgerPlugin extends Plugin {
       },
     });
     this.addCommand({
+      ...COMMANDS.configurePayoffPlan,
+      callback: () => {
+        void this.openPayoffPlan();
+      },
+    });
+    this.addCommand({
       ...COMMANDS.manageSources,
       callback: () => {
         void this.openSources();
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.configureAccounts,
+      callback: () => {
+        void this.openAccounts();
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.reconcileAccount,
+      callback: () => {
+        void this.openAccountReconciliation();
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.configureWeeklyBudget,
+      callback: () => {
+        void this.openWeeklyBudget();
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.manageBudgetMappings,
+      callback: () => {
+        void this.openBudgetMappings();
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.logWorkSession,
+      callback: () => {
+        void this.openWorkSession("generic");
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.logThriveShift,
+      callback: () => {
+        void this.openWorkSession("thrive");
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.logWprWork,
+      callback: () => {
+        void this.openWorkSession("wpr");
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.logTipEarnings,
+      callback: () => {
+        void this.openTipEarnings();
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.configureIncomeExpectations,
+      callback: () => {
+        void this.openIncomeExpectations();
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.configureRecurringObligations,
+      callback: () => {
+        void this.openExpectedEvents();
+      },
+    });
+    this.addCommand({
+      ...COMMANDS.configureWorkSchedule,
+      callback: () => {
+        void this.openWorkSchedule();
       },
     });
   }
@@ -286,6 +474,173 @@ export default class FinanceLedgerPlugin extends Plugin {
     }
   }
 
+  private async openTransfer(mode: TransferMode): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new TransferModal(
+        this.app,
+        this.requireAccounts(),
+        this.requireTransfers(),
+        mode,
+        () => this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openAccounts(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new AccountOpeningModal(this.app, this.requireAccounts(), () =>
+        this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openAccountReconciliation(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new AccountReconciliationModal(
+        this.app,
+        this.requireReconciliation(),
+        () => this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openDebtReconciliation(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new DebtReconciliationModal(this.app, this.requirePayoff(), () =>
+        this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openPayoffPlan(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new PayoffPlanModal(this.app, this.requirePayoff(), () =>
+        this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openWeekVariance(mode: WeekVarianceMode): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new WeekVarianceModal(this.app, this.requireVariance(), mode, () =>
+        this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openWeeklyBudget(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new WeeklyBudgetModal(this.app, this.requireBudgets(), () =>
+        this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openBudgetMappings(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new BudgetMappingModal(this.app, this.requireBudgetMappings()).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openWorkSession(mode: WorkSessionMode): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new WorkSessionModal(
+        this.app,
+        this.requireWorkSessions(),
+        this.requireExpectations(),
+        mode,
+        () => this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openTipEarnings(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new TipEntryModal(this.app, this.requireWorkSessions(), () =>
+        this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openIncomeExpectations(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new IncomeExpectationModal(this.app, this.requireExpectations(), () =>
+        this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openExpectedEvents(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new ExpectedEventsModal(this.app, this.requireExpectedEvents(), () =>
+        this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openWorkSchedule(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new WorkScheduleModal(
+        this.app,
+        this.requireWorkSchedules(),
+        this.sourceService,
+        () => this.refreshDashboard(true).then(() => undefined),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
   private async openDashboard(): Promise<void> {
     try {
       await this.ready();
@@ -298,6 +653,33 @@ export default class FinanceLedgerPlugin extends Plugin {
               void this.openMonthlyPlan();
             }
           : null,
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openRecentTransactions(): Promise<void> {
+    try {
+      await this.ready();
+      new RecentTransactionsModal(
+        this.app,
+        this.requireRecentTransactions(),
+      ).open();
+    } catch (error) {
+      new Notice(errorMessage(error));
+    }
+  }
+
+  private async openTransactionEditor(): Promise<void> {
+    if (!this.requireWriter()) return;
+    try {
+      await this.ready();
+      new TransactionEditorModal(
+        this.app,
+        this.requireLedgerEntries(),
+        this.requireCategories(),
+        () => this.refreshDashboard(true).then(() => undefined),
       ).open();
     } catch (error) {
       new Notice(errorMessage(error));
@@ -381,6 +763,83 @@ export default class FinanceLedgerPlugin extends Plugin {
     if (this.plans === null)
       throw new Error("Finance plan service is not ready.");
     return this.plans;
+  }
+
+  private requireAccounts(): AccountService {
+    if (this.accounts === null)
+      throw new Error("Account service is not ready.");
+    return this.accounts;
+  }
+
+  private requireTransfers(): TransferService {
+    if (this.transfers === null)
+      throw new Error("Transfer service is not ready.");
+    return this.transfers;
+  }
+
+  private requireBudgets(): BudgetService {
+    if (this.budgets === null) throw new Error("Budget service is not ready.");
+    return this.budgets;
+  }
+
+  private requireBudgetMappings(): BudgetMappingService {
+    if (this.budgetMappings === null)
+      throw new Error("Budget mapping service is not ready.");
+    return this.budgetMappings;
+  }
+
+  private requireExpectations(): IncomeExpectationService {
+    if (this.expectations === null)
+      throw new Error("Income expectation service is not ready.");
+    return this.expectations;
+  }
+
+  private requireWorkSessions(): WorkSessionService {
+    if (this.workSessions === null)
+      throw new Error("Work-session service is not ready.");
+    return this.workSessions;
+  }
+
+  private requirePayoff(): PayoffPlanService {
+    if (this.payoff === null)
+      throw new Error("Payoff-plan service is not ready.");
+    return this.payoff;
+  }
+
+  private requireVariance(): PlanVarianceService {
+    if (this.variance === null)
+      throw new Error("Plan-variance service is not ready.");
+    return this.variance;
+  }
+
+  private requireReconciliation(): AccountReconciliationService {
+    if (this.reconciliation === null)
+      throw new Error("Account-reconciliation service is not ready.");
+    return this.reconciliation;
+  }
+
+  private requireExpectedEvents(): ExpectedEventService {
+    if (this.expectedEvents === null)
+      throw new Error("Expected-event service is not ready.");
+    return this.expectedEvents;
+  }
+
+  private requireWorkSchedules(): WorkScheduleService {
+    if (this.workSchedules === null)
+      throw new Error("Work-schedule service is not ready.");
+    return this.workSchedules;
+  }
+
+  private requireRecentTransactions(): RecentTransactionService {
+    if (this.recentTransactions === null)
+      throw new Error("Recent-transaction service is not ready.");
+    return this.recentTransactions;
+  }
+
+  private requireLedgerEntries(): LedgerEntryService {
+    if (this.ledgerEntries === null)
+      throw new Error("Ledger-entry service is not ready.");
+    return this.ledgerEntries;
   }
 
   private assetPath(relativePath: string): string {

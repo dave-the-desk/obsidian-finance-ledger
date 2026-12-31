@@ -25,6 +25,12 @@ export class ExpenseCategoryService {
     );
   }
 
+  async listEconomic(): Promise<readonly ExpenseCategory[]> {
+    return (await this.list()).filter(
+      ({ normalizedName }) => normalizedName !== "credit card payment",
+    );
+  }
+
   getOrCreate(name: string): Promise<ExpenseCategory> {
     return this.database.write((database) =>
       this.getOrCreateInTransaction(database, name),

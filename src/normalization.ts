@@ -21,3 +21,19 @@ export function normalizeMerchant(value: string): string {
     .replace(/\s+/gu, " ")
     .toLocaleLowerCase("en-US");
 }
+
+export function normalizeAccountName(name: string): string {
+  return name
+    .normalize("NFKC")
+    .trim()
+    .replace(/\s+/gu, " ")
+    .toLocaleLowerCase("en-US");
+}
+
+export function requireAccountName(name: string): string {
+  const displayName = name.normalize("NFKC").trim().replace(/\s+/gu, " ");
+  if (displayName.length === 0) throw new Error("Account name is required.");
+  if (displayName.length > 120)
+    throw new Error("Account name must be 120 characters or fewer.");
+  return displayName;
+}

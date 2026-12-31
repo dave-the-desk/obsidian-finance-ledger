@@ -14,11 +14,13 @@ describe("editable itemized expense drafts", () => {
       suggestedMerchantName: null,
       items: [],
       taxCents: 0,
+      purchaseTipCents: null,
+      discountCents: null,
       suggestedCategoryName: null,
     });
   });
 
-  it("converts tip/discount differences into editable rows whose sum matches OCR total", () => {
+  it("keeps purchase tips and discounts explicit while matching the OCR total", () => {
     const fixture = RECEIPT_FIXTURES.find(
       ({ kind }) => kind === "restaurant-purchase-tip",
     );
@@ -27,13 +29,13 @@ describe("editable itemized expense drafts", () => {
     const parsed = parseReceipt(fixture.document, new Date(2026, 7, 9));
     const draft = receiptExpenseDraft(parsed, new Date(2026, 7, 9));
     expect(draft.suggestedMerchantName).toBe(parsed.merchant);
-    expect(draft.items).toContainEqual({
-      name: "Receipt adjustment",
-      priceCents: 360,
-    });
+    expect(draft.purchaseTipCents).toBe(parsed.purchaseTipCents);
+    expect(draft.discountCents).toBe(parsed.discountCents);
     expect(
       draft.items.reduce((sum, item) => sum + item.priceCents, 0) +
-        draft.taxCents,
+        draft.taxCents +
+        (draft.purchaseTipCents ?? 0) -
+        (draft.discountCents ?? 0),
     ).toBe(parsed.amountCents);
   });
 });

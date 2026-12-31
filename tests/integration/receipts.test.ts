@@ -40,7 +40,8 @@ describe("reviewed receipt persistence and duplicate behavior", () => {
     await database.read((sqlite) => {
       const rows = queryRows(
         sqlite,
-        `SELECT entry_type, income_type, source_id, amount_cents, items_json,
+        `SELECT entry_type, income_type, source_id, amount_cents,
+                purchase_tip_cents, discount_cents, items_json,
                 payment_method, fingerprint, status, raw_ocr
          FROM expenses ORDER BY id;`,
       );
@@ -50,6 +51,12 @@ describe("reviewed receipt persistence and duplicate behavior", () => {
         expect(row.income_type).toBeNull();
         expect(row.source_id).toBeNull();
         expect(row.amount_cents).toBe(RECEIPT_FIXTURES[index]?.expectedTotal);
+        expect(row.purchase_tip_cents).toBe(
+          RECEIPT_FIXTURES[index]?.expectedTip ?? null,
+        );
+        expect(row.discount_cents).toBe(
+          RECEIPT_FIXTURES[index]?.expectedDiscount ?? null,
+        );
         expect(typeof row.items_json).toBe("string");
         expect(row.payment_method).toBe(PaymentMethod.Debit);
         expect(row.fingerprint).toBeInstanceOf(Uint8Array);
@@ -71,6 +78,8 @@ describe("reviewed receipt persistence and duplicate behavior", () => {
       merchantName: draft.suggestedMerchantName,
       items: draft.items,
       taxCents: draft.taxCents,
+      purchaseTipCents: draft.purchaseTipCents,
+      discountCents: draft.discountCents,
       categoryId: category.id,
       paymentMethod: PaymentMethod.Debit,
       scan: { document: COSTCO_WAREHOUSE_MOBILE_OCR, parsed },
@@ -104,6 +113,8 @@ describe("reviewed receipt persistence and duplicate behavior", () => {
       merchantName: "Corrected Merchant",
       items: draft.items,
       taxCents: draft.taxCents,
+      purchaseTipCents: draft.purchaseTipCents,
+      discountCents: draft.discountCents,
       categoryId: category.id,
       paymentMethod: PaymentMethod.Debit,
       scan: { document: fixture.document, parsed },
@@ -123,9 +134,16 @@ describe("reviewed receipt persistence and duplicate behavior", () => {
     expect(parsed.status).toBe(EntryStatus.NeedsReview);
     expect(draft.transactionDate).toBe("2026-08-08");
     expect(draft.items).toEqual([
-      { name: "Receipt purchase", priceCents: 1080 },
+      {
+        name: "Receipt purchase",
+        quantity: 1,
+        unitPriceCents: 1080,
+        priceCents: 1080,
+      },
     ]);
     expect(draft.taxCents).toBe(0);
+    expect(draft.purchaseTipCents).toBeNull();
+    expect(draft.discountCents).toBeNull();
   });
 
   it("rejects the same scanned receipt fingerprint", async () => {
@@ -155,8 +173,26 @@ describe("reviewed receipt persistence and duplicate behavior", () => {
           row.total_cents,
         ]),
       ).toEqual([
-        ["MILK (2)", 1, 500, 500],
-        ["BREAD (3)", 1, 600, 600],
+        ["MILK", 2, 250, 500],
+        ["BREAD", 3, 200, 600],
+      ]);
+      expect(
+        queryRows(
+          sqlite,
+          `SELECT normalized_description, merchant, expense_category_name
+           FROM receipt_item_analytics ORDER BY position;`,
+        ),
+      ).toEqual([
+        {
+          normalized_description: "milk",
+          merchant: "Family Grocery",
+          expense_category_name: "Groceries",
+        },
+        {
+          normalized_description: "bread",
+          merchant: "Family Grocery",
+          expense_category_name: "Groceries",
+        },
       ]);
     });
   });
@@ -189,6 +225,8 @@ describe("reviewed receipt persistence and duplicate behavior", () => {
       merchantName: draft.suggestedMerchantName,
       items: draft.items,
       taxCents: draft.taxCents,
+      purchaseTipCents: draft.purchaseTipCents,
+      discountCents: draft.discountCents,
       categoryId: category.id,
       paymentMethod: PaymentMethod.Debit,
       scan: { document: fixture.document, parsed },

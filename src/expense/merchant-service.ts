@@ -46,7 +46,7 @@ function merchantChoices(database: Database): readonly MerchantChoice[] {
     database,
     `SELECT merchant, MAX(created_at) AS last_used_at
      FROM ledger_entries
-     WHERE entry_type = 0 AND merchant IS NOT NULL AND length(trim(merchant)) > 0
+     WHERE entry_type = 0 AND voided_at IS NULL AND merchant IS NOT NULL AND length(trim(merchant)) > 0
      GROUP BY merchant
      ORDER BY last_used_at DESC, merchant COLLATE NOCASE;`,
   );

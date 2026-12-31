@@ -102,15 +102,15 @@ export class FinancePlanService {
         `SELECT
            COALESCE(SUM(CASE
              WHEN e.entry_type = 0 AND e.payment_method = 2 AND
-                  COALESCE(c.normalized_name, '') <> 'credit card payment'
+                  COALESCE(c.normalized_name, '') <> 'credit card payment' AND
+                  e.voided_at IS NULL
              THEN e.amount_cents ELSE 0 END), 0) AS purchases,
-           COALESCE(SUM(CASE
-             WHEN e.entry_type = 0 AND c.normalized_name = 'credit card payment'
-             THEN e.amount_cents ELSE 0 END), 0) AS payments
+           (SELECT COALESCE(SUM(amount_cents), 0) FROM debt_payments
+             WHERE transaction_date LIKE ?) AS payments
          FROM ledger_entries e
          LEFT JOIN expense_categories c ON c.id = e.expense_category_id
          WHERE e.transaction_date LIKE ?;`,
-        [`${month}%`],
+        [`${month}%`, `${month}%`],
       );
       if (row === null)
         throw new Error("Credit activity query returned no row.");

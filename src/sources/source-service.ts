@@ -45,7 +45,7 @@ export class SourceService {
         `
           SELECT s.*, MAX(e.created_at) AS last_used_at
           FROM income_sources s
-          LEFT JOIN ledger_entries e ON e.source_id = s.id
+          LEFT JOIN ledger_entries e ON e.source_id = s.id AND e.voided_at IS NULL
           ${filters.length === 0 ? "" : `WHERE ${filters.join(" AND ")}`}
           GROUP BY s.id
           ORDER BY s.active DESC, s.favorite DESC,

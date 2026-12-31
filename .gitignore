@@ -7,3 +7,31 @@ dist/
 *.sqlite
 *.sqlite.next
 .DS_Store
+
+# Local secrets and environments
+.env
+.env.*
+!.env.example
+.venv/
+venv/
+*.pem
+*.key
+*.p12
+*.pfx
+# Local vaults, runtime state and caches
+.obsidian/
+vault/
+vaults/
+receipts/
+data/
+*.sqlite*
+*.db
+*.db-*
+Finance Dashboard.md
+Debt Payoff Plan.md
+Weekly Card Budget.md
+.cache/
+.vite/
+.vitest/
+*.tsbuildinfo
+*.log

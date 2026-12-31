@@ -11,6 +11,7 @@ import {
   formatCents,
   parseMoneyToCents,
   requirePositiveCents,
+  roundMoneyRatio,
 } from "../../src/money";
 import {
   normalizeSourceName,
@@ -41,6 +42,12 @@ describe("integer-cent money", () => {
   it("formats cents exactly", () => {
     expect(formatCents(123456)).toBe("$1,234.56");
     expect(formatCents(-7)).toBe("-$0.07");
+  });
+
+  it("rounds money ratios half away from zero consistently", () => {
+    expect(roundMoneyRatio(101, 1, 2)).toBe(51);
+    expect(roundMoneyRatio(-101, 1, 2)).toBe(-51);
+    expect(roundMoneyRatio(1_200, 8_000, 10_000)).toBe(960);
   });
 });
 

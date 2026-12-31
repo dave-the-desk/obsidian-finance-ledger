@@ -15,6 +15,7 @@ import {
   readSchemaVersion,
   requireCurrentSchema,
 } from "./schema";
+import { migrateToCurrentSchema } from "./migrations";
 import type { SqlJsFactory } from "./sql-loader";
 import type { BinaryStore } from "./store";
 import { toArrayBuffer } from "./store";
@@ -139,7 +140,26 @@ export class FinanceDatabase {
   private async requireExistingSchema(): Promise<void> {
     const database = await this.openMain(false);
     try {
+      if (readSchemaVersion(database) === CURRENT_SCHEMA_VERSION) return;
+      if (!this.writer) {
+        requireCurrentSchema(database);
+        return;
+      }
+      database.run("BEGIN IMMEDIATE;");
+      try {
+        migrateToCurrentSchema(database);
+        database.run("COMMIT;");
+      } catch (error) {
+        try {
+          database.run("ROLLBACK;");
+        } catch {
+          // Preserve the migration error if SQLite already ended the transaction.
+        }
+        throw error;
+      }
+      assertDatabaseIntegrity(database);
       requireCurrentSchema(database);
+      await this.persistVerified(database.export());
     } finally {
       database.close();
     }

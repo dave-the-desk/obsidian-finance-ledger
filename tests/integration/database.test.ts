@@ -34,6 +34,31 @@ describe("clean SQLite schema, constraints, indexes, and views", () => {
           "income_sources",
           "ledger_entries",
           "monthly_finance_plans",
+          "accounts",
+          "account_opening_balances",
+          "finance_settings",
+          "ledger_entry_revisions",
+          "receipt_items",
+          "budget_buckets",
+          "budget_bucket_configs",
+          "budget_category_mappings",
+          "budget_periods",
+          "budget_period_adjustments",
+          "income_expectations",
+          "work_sessions",
+          "work_schedule_patterns",
+          "debt_payoff_plans",
+          "payment_milestones",
+          "payment_milestone_revisions",
+          "payment_funding_allocations",
+          "account_reconciliations",
+          "account_reconciliation_adjustments",
+          "plan_variance_periods",
+          "budget_recovery_caps",
+          "plan_variance_allocations",
+          "recurring_obligations",
+          "expected_income_events",
+          "canceled_charge_watchlist",
         ]),
       );
       expect(
@@ -54,6 +79,29 @@ describe("clean SQLite schema, constraints, indexes, and views", () => {
           "idx_ledger_source",
           "idx_ledger_category",
           "idx_ledger_payment_method",
+          "idx_ledger_account",
+          "idx_ledger_source_account",
+          "idx_ledger_destination_account",
+          "idx_ledger_clearing_status",
+          "idx_ledger_voided",
+          "idx_budget_config_effective",
+          "idx_budget_mapping_category",
+          "idx_budget_period_week",
+          "idx_expectations_effective",
+          "idx_work_sessions_date",
+          "idx_work_sessions_source",
+          "idx_work_schedule_effective",
+          "idx_payoff_plan_active",
+          "idx_payment_milestones_due",
+          "idx_plan_variance_week",
+          "idx_plan_variance_allocation_period",
+          "idx_budget_recovery_week",
+          "idx_recurring_obligation_active",
+          "idx_expected_income_window",
+          "idx_canceled_charge_active",
+          "idx_payment_funding_milestone",
+          "idx_reconciliations_account_date",
+          "idx_reconciliation_adjustments_account_date",
           "idx_source_name",
           "idx_category_name",
           "unique_receipt",
@@ -73,6 +121,25 @@ describe("clean SQLite schema, constraints, indexes, and views", () => {
           "tip_income",
           "ledger",
           "items",
+          "economic_expenses",
+          "account_transfers",
+          "debt_payments",
+          "account_ledger",
+          "account_balances",
+          "receipt_item_analytics",
+          "weekly_variable_spending",
+          "work_session_summary",
+          "tip_shift_analytics",
+          "weekly_work_summary",
+          "weekly_income_expectation",
+          "payment_milestone_effective",
+          "account_reconciliation_status",
+          "weekly_plan_variance",
+          "spending_analytics",
+          "merchant_analytics",
+          "receipt_item_summary",
+          "work_source_analytics",
+          "payoff_variance_analytics",
         ]),
       );
     });
@@ -150,7 +217,7 @@ describe("clean SQLite schema, constraints, indexes, and views", () => {
     });
   });
 
-  it("rejects an existing non-current database instead of migrating it", async () => {
+  it("rejects a database newer than this plugin without replacing it", async () => {
     const SQL = await testSql();
     const old = new SQL.Database();
     old.run("PRAGMA user_version = 7;");
@@ -161,7 +228,7 @@ describe("clean SQLite schema, constraints, indexes, and views", () => {
     const database = new FinanceDatabase(testSql, store, true);
 
     await expect(database.initialize()).rejects.toThrow(
-      "incompatible with clean schema",
+      "newer than supported schema",
     );
     expect(store.events).not.toContain(`write:${DATABASE_PATH}`);
   });
